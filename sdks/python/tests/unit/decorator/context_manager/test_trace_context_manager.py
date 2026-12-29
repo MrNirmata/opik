@@ -7,6 +7,7 @@ from opik.types import ErrorInfoDict
 from tests.testlib import (
     ANY_BUT_NONE,
     ANY_STRING,
+    SpanModel,
     TraceModel,
     assert_equal,
 )
@@ -258,3 +259,167 @@ def test_start_as_current_trace__pop_end_candidates_preserves_trace(fake_backend
         do_child_work()
 
     assert opik_context.get_current_trace_data() is None
+
+
+def test_start_as_current_trace__nested_inside_tracked_function__parent_trace_ended(
+    fake_backend,
+):
+    @opik.track
+    def parent():
+        with opik.start_as_current_trace("inner-trace"):
+            assert opik_context.get_current_trace_data().name == "inner-trace"
+            # A new trace is a new root, so the caller's span must not stay current.
+            assert opik_context.get_current_span_data() is None
+
+            @opik.track
+            def child():
+                return "child-output"
+
+            child()
+
+        current_trace = opik_context.get_current_trace_data()
+        current_span = opik_context.get_current_span_data()
+        assert current_trace is not None
+        assert current_trace.name == "parent"
+        assert current_span is not None
+        assert current_span.name == "parent"
+
+        @opik.track
+        def after():
+            return "after-output"
+
+        after()
+        return "parent-output"
+
+    assert parent() == "parent-output"
+    opik.flush_tracker()
+
+    assert opik_context.get_current_trace_data() is None
+    assert opik_context.get_current_span_data() is None
+    assert len(fake_backend.trace_trees) == 2
+
+    traces_by_name = {trace.name: trace for trace in fake_backend.trace_trees}
+    parent_trace = traces_by_name["parent"]
+    inner_trace = traces_by_name["inner-trace"]
+
+    EXPECTED_PARENT_TRACE = TraceModel(
+        id=ANY_BUT_NONE,
+        start_time=ANY_BUT_NONE,
+        name="parent",
+        input={},
+        output={"output": "parent-output"},
+        end_time=ANY_BUT_NONE,
+        last_updated_at=ANY_BUT_NONE,
+        spans=[
+            SpanModel(
+                id=ANY_BUT_NONE,
+                start_time=ANY_BUT_NONE,
+                name="parent",
+                input={},
+                output={"output": "parent-output"},
+                end_time=ANY_BUT_NONE,
+                spans=[
+                    SpanModel(
+                        id=ANY_BUT_NONE,
+                        start_time=ANY_BUT_NONE,
+                        name="after",
+                        input={},
+                        output={"output": "after-output"},
+                        end_time=ANY_BUT_NONE,
+                        spans=[],
+                    )
+                ],
+            )
+        ],
+    )
+    EXPECTED_INNER_TRACE = TraceModel(
+        id=ANY_BUT_NONE,
+        start_time=ANY_BUT_NONE,
+        name="inner-trace",
+        end_time=ANY_BUT_NONE,
+        last_updated_at=ANY_BUT_NONE,
+        spans=[
+            SpanModel(
+                id=ANY_BUT_NONE,
+                start_time=ANY_BUT_NONE,
+                name="child",
+                input={},
+                output={"output": "child-output"},
+                end_time=ANY_BUT_NONE,
+                spans=[],
+            )
+        ],
+    )
+
+    assert_equal(expected=EXPECTED_PARENT_TRACE, actual=parent_trace)
+    assert_equal(expected=EXPECTED_INNER_TRACE, actual=inner_trace)
+
+
+def test_start_as_current_trace__nested_trace__outer_context_restored(fake_backend):
+    with opik.start_as_current_trace("outer-trace"):
+        with opik.start_as_current_trace("inner-trace"):
+
+            @opik.track
+            def child():
+                return "child-output"
+
+            child()
+
+        current_trace = opik_context.get_current_trace_data()
+        assert current_trace is not None
+        assert current_trace.name == "outer-trace"
+
+        @opik.track
+        def after():
+            return "after-output"
+
+        after()
+
+    opik.flush_tracker()
+
+    assert opik_context.get_current_trace_data() is None
+    assert len(fake_backend.trace_trees) == 2
+
+    traces_by_name = {trace.name: trace for trace in fake_backend.trace_trees}
+    outer_trace = traces_by_name["outer-trace"]
+    inner_trace = traces_by_name["inner-trace"]
+
+    EXPECTED_OUTER_TRACE = TraceModel(
+        id=ANY_BUT_NONE,
+        start_time=ANY_BUT_NONE,
+        name="outer-trace",
+        end_time=ANY_BUT_NONE,
+        last_updated_at=ANY_BUT_NONE,
+        spans=[
+            SpanModel(
+                id=ANY_BUT_NONE,
+                start_time=ANY_BUT_NONE,
+                name="after",
+                input={},
+                output={"output": "after-output"},
+                end_time=ANY_BUT_NONE,
+                spans=[],
+            )
+        ],
+    )
+    EXPECTED_INNER_TRACE = TraceModel(
+        id=ANY_BUT_NONE,
+        start_time=ANY_BUT_NONE,
+        name="inner-trace",
+        end_time=ANY_BUT_NONE,
+        last_updated_at=ANY_BUT_NONE,
+        spans=[
+            SpanModel(
+                id=ANY_BUT_NONE,
+                start_time=ANY_BUT_NONE,
+                name="child",
+                input={},
+                output={"output": "child-output"},
+                end_time=ANY_BUT_NONE,
+                spans=[],
+            )
+        ],
+    )
+
+    assert_equal(expected=EXPECTED_OUTER_TRACE, actual=outer_trace)
+    assert_equal(expected=EXPECTED_INNER_TRACE, actual=inner_trace)

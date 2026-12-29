@@ -355,6 +355,35 @@ def project_context(project_name: str) -> Generator[None, None, None]:
 
 
 @contextlib.contextmanager
+def isolated_trace_context(
+    trace_data: trace.TraceData,
+) -> Generator[None, None, None]:
+    """
+    Make `trace_data` the current trace and hide the current span stack.
+
+    Used when starting a new root trace that must not inherit the caller's spans.
+    The caller's trace, span stack, and project name are restored on exit.
+    """
+    original_trace = _context_storage._current_trace_data_context.get()
+    original_spans = _context_storage._spans_data_stack_context.get()
+    original_project_name = _context_storage._current_project_name_context.get()
+    original_project_name_owner = (
+        _context_storage._current_project_name_owner_context.get()
+    )
+    try:
+        _context_storage._spans_data_stack_context.set(())
+        set_trace_data(trace_data)
+        yield
+    finally:
+        _context_storage._spans_data_stack_context.set(original_spans)
+        set_trace_data(original_trace)
+        _context_storage._current_project_name_context.set(original_project_name)
+        _context_storage._current_project_name_owner_context.set(
+            original_project_name_owner
+        )
+
+
+@contextlib.contextmanager
 def temporary_trace_only_context(
     trace_data: Optional[trace.TraceData],
 ) -> Generator[None, None, None]:
