@@ -10,6 +10,7 @@ type ToolCallDelta =
 
 const chunk = (delta: {
   content?: string;
+  refusal?: string;
   tool_calls?: ToolCallDelta[];
 }): OpenAI.Chat.Completions.ChatCompletionChunk => ({
   id: "chatcmpl-1",
@@ -132,6 +133,22 @@ describe("trackOpenAI streaming", () => {
     const { parent } = await drainStream([
       chunk({ content: first }),
       chunk({ content: second }),
+    ]);
+
+    expect(parent.span).toHaveBeenCalledTimes(1);
+    expect(parent.span.mock.calls[0][0].output).toEqual({
+      message: `${first}${second}`,
+    });
+  });
+
+  it("records streamed refusal text in the span output", async () => {
+    const first = "I can't ";
+    const second = "help.";
+
+    const { parent } = await drainStream([
+      chunk({ content: "" }),
+      chunk({ refusal: first }),
+      chunk({ refusal: second }),
     ]);
 
     expect(parent.span).toHaveBeenCalledTimes(1);
@@ -631,6 +648,40 @@ describe("trackOpenAI stream helpers", () => {
 
     expect(contents).toEqual(["", first, second, undefined, undefined]);
     expect(completion.choices[0].message.content).toBe(`${first}${second}`);
+    expectOneChildSpan(parent, client, { message: `${first}${second}` });
+  });
+
+  it("records refusal text from chat.completions.stream()", async () => {
+    const first = "I can't ";
+    const second = "help.";
+    const { tracked, parent, client } = sseClient([
+      {
+        ...chunk({ content: "" }),
+        choices: [
+          {
+            index: 0,
+            delta: { role: "assistant", content: "" },
+            finish_reason: null,
+            logprobs: null,
+          },
+        ],
+      },
+      chunk({ refusal: first }),
+      chunk({ refusal: second }),
+      {
+        ...chunk({}),
+        choices: [
+          { index: 0, delta: {}, finish_reason: "stop", logprobs: null },
+        ],
+      },
+      { ...chunk({}), choices: [], usage },
+    ]);
+
+    const stream = streamChat(tracked);
+    for await (const item of stream) {
+      expect(item).toBeDefined();
+    }
+
     expectOneChildSpan(parent, client, { message: `${first}${second}` });
   });
 

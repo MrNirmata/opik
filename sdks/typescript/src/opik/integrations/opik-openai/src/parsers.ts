@@ -46,6 +46,15 @@ type ChunkResult =
       text: string;
     };
 
+type StreamDelta = {
+  content?: string | null;
+  refusal?: string | null;
+};
+
+// OpenAI streams a declined answer in `delta.refusal` and leaves `content` empty.
+const streamedText = (delta: StreamDelta | undefined): string =>
+  delta?.content || delta?.refusal || "";
+
 interface StreamedToolCall {
   id?: string;
   type?: string;
@@ -469,14 +478,14 @@ export const parseChunk = (rawChunk: unknown): ChunkResult => {
       return {
         isToolCall: true,
         data: chunkData.delta.tool_calls,
-        text: chunkData.delta.content || "",
+        text: streamedText(chunkData.delta),
       };
     }
 
     if (isDeltaChunk(chunkData)) {
       return {
         isToolCall: false,
-        data: chunkData.delta?.content || "",
+        data: streamedText(chunkData.delta),
       };
     }
 
@@ -496,8 +505,7 @@ export const parseChunk = (rawChunk: unknown): ChunkResult => {
 const isToolCallDelta = (
   chunkData: unknown
 ): chunkData is {
-  delta: {
-    content?: string | null;
+  delta: StreamDelta & {
     tool_calls: OpenAI.Chat.Completions.ChatCompletionChunk.Choice.Delta.ToolCall[];
   };
 } => {
@@ -516,7 +524,7 @@ const isToolCallDelta = (
 const isDeltaChunk = (
   chunkData: unknown
 ): chunkData is {
-  delta: { content?: string };
+  delta: StreamDelta;
 } => {
   return Boolean(
     chunkData && typeof chunkData === "object" && "delta" in chunkData

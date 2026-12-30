@@ -565,5 +565,28 @@ describe("OpenAI Parsers", () => {
         message: `${first}${second}`,
       });
     });
+
+    it("reads refusal text from a streamed chat chunk", () => {
+      const refusal = `refusal_${crypto.randomUUID()}`;
+      const chunk: OpenAI.Chat.Completions.ChatCompletionChunk = {
+        id: "chatcmpl-1",
+        object: "chat.completion.chunk",
+        created: 0,
+        model: "gpt-5.5",
+        choices: [
+          {
+            index: 0,
+            delta: { refusal },
+            finish_reason: null,
+            logprobs: null,
+          },
+        ],
+      };
+
+      expect(parseChunk(chunk)).toEqual({
+        isToolCall: false,
+        data: refusal,
+      });
+    });
   });
 });
